@@ -6,6 +6,23 @@
 
 ## 1. 背景
 
+### 1.1 中间件的来历
+
+中间件不是 agent 专有的概念，网站程序早就在使用。网站每收到一个请求，都要做一些相同的事，例如检查是否登录、记录日志。这些事和具体的页面无关，所以单独写成中间件，放在请求和页面之间。例如 Python 的网站框架 Django，就有[专门的中间件功能](https://docs.djangoproject.com/en/5.2/topics/http/middleware/)。
+
+agent 也有类似的需要：每次调用模型、每次执行工具，前后都有一些相同的事要做。LangChain 把[中间件](https://docs.langchain.com/oss/python/langchain/middleware/overview)加进了 agent，DeerFlow 的很多功能就是用它实现的。
+
+下面是 DeerFlow 的真实代码，来自 [`build_middlewares`](https://github.com/bytedance/deer-flow/blob/4f63a1bd0eebdb6979c511b545584e6ba1ec71cf/backend/packages/harness/deerflow/agents/lead_agent/agent.py#L757-L786)：
+
+![DeerFlow 的源码，用 append 把一个个中间件加进列表](../../images/deerflow-middlewares.png)
+
+现在不需要看懂每一行，只要注意两点：
+
+- 每个中间件都是用 `middlewares.append(...)` 加进列表的。这个函数所在的文件里，这样的代码有 32 处。
+- 第 772 行的 `if` 表示可以在配置里开启或关闭某个中间件，不需要修改循环。
+
+### 1.2 本课要解决的问题
+
 第 1 课的循环只做两件事：调用模型，执行工具。实际使用时还需要很多额外处理，例如：
 
 - 工具报错时，不能让程序停止；
@@ -312,9 +329,10 @@ print(messages[-1]["content"])                           # 输出：苹果 5 元
 
 表里注明了课次的内容，在对应的课里会从头讲解。
 
-还有两点说明：
+还有三点说明：
 
 - **请求对象。** 完整版本里，`request` 是 `ModelRequest` 或 `ToolRequest` 对象。`ModelRequest` 包含消息、工具说明和提示词，`request.override(messages=...)` 返回修改后的副本，只影响这一次调用，不会改到保存的历史。
+- **工具的返回值。** 完整版本里，工具结果统一放进一个 `Command` 对象。除了文字，它还能更新状态或结束运行，第 4、5 课会用到。现在把它看成一段文字即可。
 - **错误消息的内容。** 要写明哪个工具、什么原因、可以怎么做，模型才知道如何改正。
 
 ### 查看完整效果

@@ -6,6 +6,16 @@
 
 ## 1. 背景
 
+### 1.1 reducer 和检查点的来历
+
+**reducer。** 这个名字来自函数式编程，意思是把一组数据逐个处理，最后得到一个结果。例如把一列数字加起来，就是从 0 开始，每次用"当前的总和"和"下一个数字"算出新的总和。
+
+网页开发工具 [Redux](https://redux.js.org/tutorials/fundamentals/part-2-concepts-data-flow) 用它来管理状态：根据"当前的状态"和"发生了什么"，算出新的状态，而不是到处直接修改。DeerFlow 使用的 LangGraph 也采用了这个办法，[状态的每个字段都可以指定一个 reducer](https://docs.langchain.com/oss/python/langgraph/graph-api#reducers)。
+
+**检查点。** 英文是 checkpoint，意思是运行过程中保存下来的一个状态，之后可以从这里继续。它和游戏里的存档作用相同：关掉游戏后，不需要从头开始。
+
+### 1.2 本课要解决的问题
+
 前面的课程里，agent 只保存一个消息列表，而且只在内存里。这会带来两个问题：
 
 1. **需要保存的不只是消息。** 还有待办清单、生成了哪些文件、对话摘要等。模型一次可能请求多个工具，这些工具同时执行，都可能要更新这些内容，直接修改容易互相覆盖。
@@ -191,6 +201,12 @@ def save(folder, thread_id, state):
 save("data", "t1", state)
 print(json.loads(Path("data/t1.json").read_text(encoding="utf-8"))["todos"])   # 输出：['检查报告']
 ```
+
+保存下来的内容就是普通的文字。下面是参考实现运行一次后，在浏览器里看到的完整状态（使用的是模拟的模型）：
+
+![浏览器里显示的 JSON，包含 messages、artifacts、todos、summary、reminder 五个字段](../../images/web-state.png)
+
+`messages` 是全部消息，后面的 `artifacts`、`todos`、`summary`、`reminder` 是其他字段。`\n` 是换行，`id` 是每条消息的编号，用来判断是新增还是替换。
 
 这里先写临时文件，写完后再用 `os.replace` 改成正式的名字。如果直接写正式文件，中途断电会留下不完整的内容，下次就无法读取。
 

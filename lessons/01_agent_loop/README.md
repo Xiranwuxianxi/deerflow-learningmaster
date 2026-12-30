@@ -6,6 +6,19 @@
 
 ## 1. 背景
 
+### 1.1 从聊天到 agent
+
+2022 年 11 月 30 日，[OpenAI 发布 ChatGPT](https://openai.com/index/chatgpt/)，大语言模型开始被很多人使用。那时它只能聊天：你提问，它回答，具体的事情还要自己去做。
+
+怎样让模型自己做事？两个进展打下了基础：
+
+- **2022 年 10 月，论文 [ReAct](https://arxiv.org/abs/2210.03629)** 提出让模型交替进行"思考"和"行动"：先想下一步做什么，再执行一个操作，看到结果后继续想。现在大多数 agent 的工作方式都和它相似。
+- **2023 年 6 月 13 日，[OpenAI 的接口增加了函数调用](https://openai.com/index/function-calling-and-other-api-updates/)。** 在这之前，程序要从模型的一段话里猜测它想做什么，很容易出错。有了函数调用，模型会用固定的格式给出函数名和参数，程序可以直接执行。
+
+这两点合在一起，就是本课要写的循环。
+
+### 1.2 模型的限制
+
 大语言模型的输入是文字，输出也是文字。它有三个限制：
 
 - 不能直接读取你电脑上的文件，也不能上网；
@@ -16,9 +29,21 @@
 
 如果让程序代替人完成这些步骤，模型只负责判断下一步做什么，这个程序就是 agent。
 
-[DeerFlow](https://github.com/bytedance/deer-flow) 是字节跳动开源的 agent 项目。本课程以它为参照，从最小的版本写起，逐步加上它的主要功能。源码链接固定在 `4f63a1b` 这一版（2026-12-29，UTC 时间），以后仓库更新，行号也不会变。
+[DeerFlow](https://github.com/bytedance/deer-flow) 是字节跳动开源的 agent 项目。本课程以它为参照，从最小的版本写起，逐步加上它的主要功能。本课程参照的版本是 **2.3.0-dev**（v2.2.0 之后的开发版），固定在 2026-12-29（UTC）的提交 [`4f63a1b`](https://github.com/bytedance/deer-flow/tree/4f63a1bd0eebdb6979c511b545584e6ba1ec71cf)，所有源码链接都指向这个版本。
 
 > DeerFlow 2.0 是重写的版本，和 1.x 没有共用代码。介绍 1.x 的教程和现在的仓库对不上。
+
+### 1.3 DeerFlow 实际运行的样子
+
+下面是 [DeerFlow 官网的演示对话](https://deerflow.tech/workspace/chats/7cfa5f8f-a2f8-47ad-acbd-da7137baf990)，用户问的是"2026 年有哪些趋势和机会"：
+
+![DeerFlow 的网页。左边是对话列表，中间是 agent 的工作步骤，右边是它生成的网页](../../images/deerflow-chat.png)
+
+- **左边**：对话列表。
+- **中间**：agent 的工作过程。它先思考，再更新待办清单，然后搜索网页，看到结果后继续。这就是循环。
+- **右边**：它最后生成的文件，这里是一个网页。
+
+用户只说了一句话，中间的步骤都由 agent 自己决定。本课程最后会写出一个有这些基本功能的小型版本。
 
 ## 2. 基础知识
 
@@ -68,7 +93,7 @@ flowchart TD
     G -- 不断返回进展 --> W
     G -- 启动一次运行 --> P
     subgraph H[Harness]
-        P[组装<br/>模型、工具、中间件、提示词] --> L
+        P[组装<br/>模型、工具<br/>中间件、提示词] --> L
         subgraph L[循环，中间件在各个位置做额外处理]
             M[调用模型] -- 有工具请求 --> T[执行工具]
             T -- 工具结果 --> M
@@ -88,6 +113,12 @@ flowchart TD
 | Harness | 真正运行 agent 的部分 |
 
 模型服务不在 DeerFlow 里面，它由厂商提供，Harness 通过 HTTP 调用。
+
+[DeerFlow 官网](https://deerflow.tech/)首页也有一张结构图，可以和上面的图对照（2026-12-30 的截图）：
+
+![DeerFlow 官网首页，右侧是分成三层的结构图](../../images/deerflow-home.png)
+
+图中第 1 层是使用的入口：网页、即时通讯软件、定时任务，对应上面的前端和 Gateway。第 2 层是 Harness，里面有主 agent 的循环和子 agent。第 3 层是可以接入的部分：模型、沙箱、skill、MCP 工具。
 
 分成 Gateway 和 Harness 两层，是因为它们处理的问题不同：Gateway 处理网络和用户，Harness 处理 agent 怎样工作。这样 Harness 也可以不经过网页，在命令行或其他程序里使用。
 
@@ -168,6 +199,8 @@ flowchart TD
 | 组装 | 第 10 课 | [factory.py](../../minideer/factory.py) |
 
 ## 4. 相关语法
+
+变量、列表、字典、循环、函数等基础语法，以及注释的作用，都在[准备课 1](../00a_python/README.md)。这里只讲本课特别需要的几项。
 
 ### 4.1 用字典表示消息，用列表表示历史
 
@@ -436,6 +469,10 @@ print([message["role"] for message in messages])   # 输出：['system', 'user']
 python agent.py
 ```
 
+![终端里依次显示用户的要求、两次工具请求和结果、模型的回答](../../images/terminal-agent.png)
+
+每个"模型请求"和它下面的"工具结果"是一轮，共两轮；第三轮模型直接回答，循环结束。
+
 输出中可以看到三轮：
 
 | 轮次 | 模型的回复 | 程序的处理 |
@@ -446,12 +483,14 @@ python agent.py
 
 ### 第 10 步：换成真实的模型
 
+怎样得到 API Key、怎样发送请求、怎样处理错误，在[准备课 2](../00b_cloud_model/README.md) 里有详细的说明。这里只看它怎样和循环连接。
+
 `models.py` 里的 `real_model` 和 `script_model` 的输入输出完全相同，所以 `run_agent` 不用修改。它的主要代码是：
 
 ```text
 request = urllib.request.Request(
     base_url + "/chat/completions",
-    data=json.dumps({"model": model, "messages": messages, "tools": tools}).encode("utf-8"),
+    data=json.dumps({"model": model, "messages": messages, "tools": tools, **extra}).encode("utf-8"),
     headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
 )
 with urllib.request.urlopen(request, timeout=120) as response:
@@ -461,9 +500,10 @@ with urllib.request.urlopen(request, timeout=120) as response:
 - `urllib.request` 是 Python 自带的发送 HTTP 请求的工具。
 - `data` 是发送的内容：模型名、消息列表、工具说明，转换成 JSON，再用 `encode` 转换成字节。
 - `Authorization` 用来说明身份，`key` 是厂商提供的 API Key，从环境变量读取，不写在代码里。
+- `extra` 是个别厂商才有的参数，这里用来关闭百炼的思考模式。
 - 返回的 JSON 里，`choices[0].message` 就是模型的回复，格式和 `script_model` 返回的一样。
 
-运行 `python agent.py --real` 会调用真实模型，消耗你自己的额度，不是必须的步骤。
+按照准备课 2 设置好 API Key 后，运行 `python agent.py --real` 就会调用云端的模型，消耗你自己的额度。没有 API Key 时跳过这一步，不影响后面的学习。
 
 ## 6. 这个版本的不足
 

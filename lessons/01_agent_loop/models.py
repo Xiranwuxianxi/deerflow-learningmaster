@@ -52,21 +52,24 @@ def crash_model(messages, tools):
 def real_model(messages, tools):
     """调用任意 OpenAI 兼容接口。
 
-    默认：阿里百炼，读取环境变量 DASHSCOPE_API_KEY。
+    默认：阿里云百炼，读取环境变量 DASHSCOPE_API_KEY。可以用 LLM_MODEL 换模型。
     换别家：同时设置 LLM_BASE_URL、LLM_API_KEY、LLM_MODEL。
+    怎样得到 API Key，看准备课 2（lessons/00b_cloud_model）。
     """
+    extra = {}
     base_url = os.environ.get("LLM_BASE_URL")
     if base_url:
         key, model = os.environ.get("LLM_API_KEY"), os.environ.get("LLM_MODEL")
     else:
         base_url = DASHSCOPE_URL
-        key, model = os.environ.get("DASHSCOPE_API_KEY"), os.environ.get("LLM_MODEL", "qwen-plus")
+        key, model = os.environ.get("DASHSCOPE_API_KEY"), os.environ.get("LLM_MODEL", "qwen3.8-flash")
+        extra = {"enable_thinking": False}  # 百炼的参数：不先思考，回复更快，费用更低
     if not key or not model:
         raise SystemExit("缺少 API Key 或模型名，请看 models.py 里 real_model 的说明。")
 
     request = urllib.request.Request(
         base_url.rstrip("/") + "/chat/completions",
-        data=json.dumps({"model": model, "messages": messages, "tools": tools}).encode("utf-8"),
+        data=json.dumps({"model": model, "messages": messages, "tools": tools, **extra}).encode("utf-8"),
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
     )
     try:

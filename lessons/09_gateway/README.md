@@ -6,6 +6,16 @@
 
 ## 1. 背景
 
+### 1.1 逐步显示的来历
+
+使用聊天网页时，回答是一点一点出现的，不需要等全部写完。这不是动画效果，而是模型每生成一小段，服务器就马上发送一小段。准备课 2 的第 8 步就是这样接收云端模型的回复的。
+
+它使用的技术叫 SSE（Server-Sent Events，服务器发送事件），是[网页标准的一部分](https://html.spec.whatwg.org/multipage/server-sent-events.html)，出现得比大语言模型早，原本用于新闻更新、消息提醒等场景。大语言模型的接口普遍使用它，因为它正好满足需要：由服务器不断向网页发送文字，而且格式简单。
+
+本课为自己的 agent 实现同样的效果。
+
+### 1.2 本课要解决的问题
+
 前面的 agent 只能在命令行里使用。要让网页使用它，需要一个服务程序：接收网页发来的消息，运行 agent，把结果返回给网页。
 
 普通的网页请求是"发送请求 → 等待 → 收到完整的结果"。agent 的一次运行可能需要几分钟，用这种方式有两个问题：
@@ -45,6 +55,12 @@ id: 1
 ```
 
 每行一个字段，用一个空行表示一条消息结束。`id` 是编号，用于中断后继续接收。
+
+SSE 是纯文本，所以用浏览器直接打开接口的地址，就能看到它的内容。下面是参考实现一次运行的全部消息（使用的是模拟的模型）：
+
+![浏览器里显示的 SSE 文本，每条消息有 event、data、id 三行](../../images/web-sse.png)
+
+从上到下依次是：用户的消息，状态的变化，模型请求工具，工具结果，模型的回答，最后的 `end` 表示运行结束。
 
 ### 2.4 生产者和消费者
 
@@ -243,7 +259,7 @@ class RunManager:
                 bridge.publish(item)
         except Exception as error:
             bridge.publish(f"出错：{error}")       # 出错也要告诉网页
-        with self.lock:
+        with self.lock:                           # 先允许下一次运行，再通知结束
             self.busy.discard(thread_id)
         bridge.finish()
 
@@ -334,7 +350,7 @@ print(text.count("event:"))                 # 输出：3
 它还加上了几项安全措施：
 
 - 只监听 `127.0.0.1`，其他电脑不能访问；
-- 检查请求来源，并且只接受 JSON 格式，防止其他网站通过浏览器向本机发送请求；
+- 检查请求头里的 `Host` 是不是本机地址，并且发送消息时只接受 JSON 格式，防止其他网站通过浏览器向本机发送请求；
 - 网页用 `textContent` 显示文字，模型输出的 HTML 代码不会被执行。
 
 这个服务没有登录功能，不能直接放到公网上。
@@ -390,7 +406,13 @@ python demo.py
 python -m minideer --serve
 ```
 
-默认使用模拟的模型，不联网。加上 `--real` 会调用真实模型，消耗你自己的额度。
+默认使用模拟的模型，不联网。它只会把你说的话写进文件。按照[准备课 2](../00b_cloud_model/README.md) 设置好 API Key 后，加上 `--real` 就会调用云端的模型，消耗你自己的额度。
+
+agent 执行任务时，网页是这样的（截图使用的是按固定规则回复的模拟模型）：
+
+![网页里依次显示用户的要求、读取文件、写入文件和最后的结论](../../images/web-sales.png)
+
+蓝色的是用户的消息，等宽字体的是工具请求和工具结果，最后一条是模型的回答。每一条都是产生后立即显示的，不需要等全部完成。
 
 ## 5. 在 DeerFlow 中的对应
 
@@ -401,6 +423,7 @@ python -m minideer --serve
 | `StreamBridge` | [内存版](https://github.com/bytedance/deer-flow/blob/4f63a1bd0eebdb6979c511b545584e6ba1ec71cf/backend/packages/harness/deerflow/runtime/stream_bridge/memory.py#L31)、[订阅](https://github.com/bytedance/deer-flow/blob/4f63a1bd0eebdb6979c511b545584e6ba1ec71cf/backend/packages/harness/deerflow/runtime/stream_bridge/memory.py#L166) | 只保留最近的事件。重连太晚、内容已经删掉时，会明确告诉对方中间有缺失 |
 | `format_sse` | [`format_sse`](https://github.com/bytedance/deer-flow/blob/4f63a1bd0eebdb6979c511b545584e6ba1ec71cf/backend/app/gateway/services.py#L268) | 格式相同：event、data、id、空行 |
 | `?after=N` | [`sse_consumer`](https://github.com/bytedance/deer-flow/blob/4f63a1bd0eebdb6979c511b545584e6ba1ec71cf/backend/app/gateway/services.py#L3886) | 用 SSE 标准的 `Last-Event-ID` 请求头说明收到了哪里 |
+| 关闭网页后继续运行 | [`sse_consumer`](https://github.com/bytedance/deer-flow/blob/4f63a1bd0eebdb6979c511b545584e6ba1ec71cf/backend/app/gateway/services.py#L3886) | 可以设置成继续运行，或取消运行 |
 
 ## 6. 填空练习
 

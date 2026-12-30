@@ -12,6 +12,8 @@
 
 | 需要复习的内容 | 在哪一课 |
 |---|---|
+| Python 基础语法 | 准备课 1 |
+| 调用云端的模型 | 准备课 2 |
 | 消息格式、工具调用 | 第 1 课第 2 节 |
 | 装饰器、`inspect`、路径 | 第 2 课第 3 节 |
 | `partial`、类的继承 | 第 3 课第 3 节 |
@@ -88,6 +90,7 @@ python acceptance.py
 | | `ask_tool(name, call_id="call_1", /, **args)` | 拼出一次工具请求。`/` 前面的参数只按位置传 |
 | | `ask_tools(*replies)` | 把多条工具请求合并成一条 |
 | | `ScriptedModel(*replies)` | 按顺序返回预先写好的回复，用完后重复最后一条。`.seen` 记录每次收到的消息 |
+| | `demo_model(messages, tools)` | 离线演示用的模型，启动程序时默认使用。有工具时，先请求 `write_file` 把用户的话写进 `/workspace/note.txt`，看到结果后回答；没有工具时（写摘要、提取记忆），返回 `{"facts": []}` |
 | | `real_model(messages, tools)` | 读取 `LLM_BASE_URL`、`LLM_API_KEY`、`LLM_MODEL`，调用 `/chat/completions` |
 | `tools.py` | `Command(content="", update={}, end=False)` | 工具的返回值：文字、状态更新、是否暂停 |
 | | `tool(func)` | 装饰器，得到有 `name`、`description`、`parameters`、`schema`、`invoke(args, ctx)` 的对象 |
@@ -169,6 +172,10 @@ python acceptance.py
 
 ### 里程碑 9：组装
 
+前面 8 个里程碑写好了各个部分，但它们还没有连在一起。这一步写一个函数，把它们创建出来并组合好，以后只要调用这个函数，就能得到完整的 agent。
+
+**接口**
+
 `factory.py`：`create_mini_deer(model, data_dir, skills_dir=..., summary_trigger=32000, memory_delay=30)`，返回的对象有：
 
 - `sandbox(thread_id)`：这个对话的沙箱；
@@ -178,7 +185,93 @@ python acceptance.py
 
 还要在 `mydeer/skills/weekly-report/SKILL.md` 放一个 skill。验收会用到它，正文里要包含"待补充"三个字，可以复制 [minideer 里的](../../minideer/skills/weekly-report/SKILL.md)。
 
-关键是中间件的顺序。先自己排，写下每个位置的理由，再和 [factory.py](../../minideer/factory.py) 里的注释对照。
+**第 1 步：按依赖关系创建**
+
+一个部分需要用到另一个部分时，被用到的要先创建：
+
+| 顺序 | 创建什么 | 需要用到 |
+|---|---|---|
+| 1 | `MemoryStore`、`MemoryQueue` | 保存记忆的文件、模型 |
+| 2 | 基础工具的列表：文件工具、`write_todos`、`ask_clarification` | |
+| 3 | `task` 工具 | 模型、基础工具、子 agent 的中间件 |
+| 4 | 主 agent 的工具：基础工具加上 `task` | 第 2、3 项 |
+| 5 | 中间件的列表 | 第 1 项 |
+| 6 | 提示词：基本要求加上 skill 目录 | `skills_dir` |
+| 7 | `Agent` | 模型、第 4 到 6 项、`Checkpointer` |
+
+**第 2 步：每个对话使用自己的沙箱**
+
+`Agent` 只创建一次，所有对话共用。沙箱不能共用，否则不同对话的文件会混在一起。所以返回的对象在每次运行时，根据 `thread_id` 创建对应的沙箱，再传给 `agent.run`：
+
+```text
+data/
+  memory.json                     长期记忆，所有对话共用
+  checkpoints/                    每个对话的状态
+  threads/<对话编号>/workspace/    每个对话的文件
+```
+
+**第 3 步：确定中间件的顺序**
+
+中间件的顺序会影响结果。判断时使用第 3 课的两条规则：
+
+- `wrap_` 开头的钩子，列表里靠前的在外层，先处理请求，最后得到结果；
+- `after_` 开头的钩子倒序执行，列表里靠后的先执行。
+
+一共有 8 个中间件：`ToolErrorMiddleware`、`DanglingToolCallMiddleware`、`LoopDetectionMiddleware`、`SummarizationMiddleware`、`DynamicContextMiddleware`、`MemoryMiddleware`、`SubagentLimitMiddleware`、`ClarificationMiddleware`。先自己排好，写下每个位置的理由，再看下面的说明。
+
+<details>
+<summary>顺序和理由</summary>
+
+| 位置 | 中间件 | 使用的钩子 | 为什么在这里 |
+|---|---|---|---|
+| 1 | `ToolError` | `wrap_tool_call` | 在最外层，工具和里面的中间件出错时，它都能处理 |
+| 2 | `DanglingToolCall` | `wrap_model_call` | 先修复历史，后面的中间件再加入其他内容 |
+| 3 | `LoopDetection` | `after_model`、`wrap_model_call` | `after_model` 倒序执行，所以它在提问和子任务数量处理完之后才计数，计入的是真正要执行的请求 |
+| 4 | `Summarization` | `before_model`、`wrap_model_call` | 在 `DynamicContext` 外层，先把摘要加到消息的开头 |
+| 5 | `DynamicContext` | `before_agent`、`wrap_model_call` | 后加到开头，所以日期和记忆排在摘要前面。它们在一个对话里不变，而摘要会变。不变的放在前面，才能使用缓存 |
+| 6 | `Memory` | `after_agent` | 只在运行结束时执行，和其他中间件没有先后关系 |
+| 7 | `SubagentLimit` | `after_model` | 在处理提问之后执行：如果模型要提问，同时发出的子任务已经去掉，不应该占用数量 |
+| 8 | `Clarification` | `after_model`、`wrap_tool_call` | `after_model` 最先执行，先判断是否要提问 |
+
+按这个顺序，最后发给模型的内容是：
+
+```text
+system 消息（基本要求 + skill 目录）
+日期和长期记忆
+更早对话的摘要（压缩之后才有）
+最近的消息
+重复请求的提醒（需要时才有）
+```
+
+</details>
+
+写完后可以和 [factory.py](../../minideer/factory.py) 对照。
+
+**第 4 步：核对一条消息的完整过程**
+
+组装好之后，回到第 1 课的例子："看看 sales.txt，哪家公司营收最高？把结论写进 report.txt。" 先自己说出这条消息依次经过哪些文件，再看答案。
+
+<details>
+<summary>一条消息经过哪些文件</summary>
+
+| 步骤 | 文件 | 做什么 |
+|---|---|---|
+| 1 | `index.html` | 把消息发给 `POST /api/threads/<id>/runs/stream` |
+| 2 | `server.py` | 检查请求，`RunManager` 确认这个对话没有在运行，创建后台线程 |
+| 3 | `factory.py` | 根据对话编号创建沙箱，调用 `agent.stream` |
+| 4 | `state.py` | 读取这个对话的状态，加上新消息并保存 |
+| 5 | `context.py` | 第一次对话时生成日期和记忆的提醒；消息太长时压缩 |
+| 6 | `guards.py`、`context.py` | 调用模型前，修复历史，加上摘要和提醒 |
+| 7 | `llm.py` | 调用模型，得到读取文件的请求 |
+| 8 | `guards.py`、`subagent.py` | 检查回复：是否在提问，子任务是否太多，是否重复 |
+| 9 | `middleware.py`、`tools.py`、`sandbox.py` | 执行 `read_file`：处理可能的错误，检查路径，读取文件 |
+| 10 | `state.py` | 把工具结果加进状态并保存 |
+| 11 | `agent.py` | 回到第 5 步，直到模型的回复里没有工具请求 |
+| 12 | `memory.py` | 把对话放进队列，等待提取记忆 |
+
+第 4 步之后，每增加一条消息，`agent.py` 都会产生一个事件，`server.py` 把它发给 `index.html` 显示。
+
+</details>
 
 ## 5. 运行
 
@@ -194,11 +287,15 @@ python -m mydeer
 python -m mydeer --serve
 ```
 
-换成真实模型（会消耗你自己的额度）：
+换成云端的模型。先按照[准备课 2](../00b_cloud_model/README.md) 设置好 API Key，会消耗你自己的额度：
 
 ```powershell
 python -m mydeer --serve --real
 ```
+
+完成后的网页是这样的（截图使用的是按固定规则回复的模拟模型）：
+
+![网页里依次显示用户的要求、读取文件、写入文件和最后的结论](../../images/web-sales.png)
 
 对话、文件和记忆默认保存在当前文件夹的 `data` 里。
 

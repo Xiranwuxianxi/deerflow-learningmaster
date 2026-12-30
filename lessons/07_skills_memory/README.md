@@ -6,6 +6,20 @@
 
 ## 1. 背景
 
+### 1.1 skill 和提示注入的来历
+
+**skill。** 2025 年 10 月 16 日，Anthropic 公布了 [Agent Skills](https://www.anthropic.com/news/skills)：把完成一类任务需要的步骤写在 `SKILL.md` 文件里，agent 需要时再读取。这种格式很简单，只是普通的文字，不需要写代码，所以很多 agent 项目也采用了它，包括 DeerFlow。
+
+下面是 DeerFlow 自带的一个真实的 skill，[用来做深度调研](https://github.com/bytedance/deer-flow/blob/4f63a1bd0eebdb6979c511b545584e6ba1ec71cf/skills/public/deep-research/SKILL.md)：
+
+![SKILL.md 文件的内容，开头是名字和描述，后面是正文](../../images/deerflow-skill.png)
+
+开头两条 `---` 之间是名字和描述，说明什么时候使用它。下面是正文，写明具体怎样做。后面会解释为什么要分成这两部分。
+
+**提示注入。** 2022 年 9 月 12 日，Simon Willison [给这类攻击起了这个名字](https://simonwillison.net/2022/Sep/12/prompt-injection/)：在交给模型的内容里写上"忽略之前的要求"之类的话，让模型改为执行攻击者的命令。模型接收的都是文字，很难可靠地区分"用户的要求"和"资料里的文字"，所以这个问题到现在也没有完全解决。本课保存长期记忆时，要考虑它的影响。
+
+### 1.2 本课要解决的问题
+
 到目前为止，agent 对任务和用户的了解只有两个来源：system prompt 和当前的对话。有两种需求还不能满足。
 
 **让 agent 按固定的步骤做事。** 写周报、做调研、整理数据，每件事都有自己的步骤和要求。全部写进 system prompt 会很长，而每次任务通常只用到其中一两个。

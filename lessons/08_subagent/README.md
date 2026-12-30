@@ -6,6 +6,17 @@
 
 ## 1. 背景
 
+### 1.1 为什么需要多个 agent
+
+2025 年 6 月 13 日，Anthropic [介绍了他们的多 agent 调研系统](https://www.anthropic.com/engineering/multi-agent-research-system)：一个主 agent 负责制定计划，多个子 agent 同时搜索不同的方向，最后由主 agent 汇总。文章里有两个数字值得注意：
+
+- 在他们内部的调研测试中，多 agent 系统的成绩比单个 agent 高 90.2%。
+- 多 agent 系统使用的 token 大约是普通聊天的 15 倍。
+
+也就是说，它有时效果更好，但费用也高得多。所以子 agent 适合价值较高、并且能够分成几份独立进行的任务，而不是每个任务都用。
+
+### 1.2 本课要解决的问题
+
 假设任务是比较 5 家公司的财报。如果只用一个 agent：
 
 - 5 份财报的内容都要进入它的消息列表，长度很快达到上限，而最后需要的只是每家公司的几个数字；
@@ -194,6 +205,8 @@ cd lessons/08_subagent
 ```powershell
 python demo.py
 ```
+
+![终端里显示主 agent 的全部消息、最大长度和总用时](../../images/terminal-subagent.png)
 
 演示中两个子 agent 各读一篇约 2000 字的资料，每篇需要 0.5 秒。结果显示：主 agent 的消息最长只有 300 多个字符，总时间约 0.5 秒。
 

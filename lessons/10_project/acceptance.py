@@ -152,7 +152,16 @@ def check_web(m, folder):
         server.server_close()
 
 
+def check_demo(m, folder):
+    app = m.create_mini_deer(m.demo_model, folder)
+    end = app.run("你好", "t1")
+    assert end["reason"] == "completed", "演示模型应该能完成一次运行"
+    assert "/workspace/note.txt" in end["state"]["artifacts"], "演示模型应该把用户的话写进 /workspace/note.txt"
+    app.close()  # 提取记忆时不提供工具，演示模型也要能回答
+
+
 END_TO_END = [
+    ("演示模型", check_demo),
     ("读写文件和任务清单", check_files),
     ("工具出错后继续", check_recover),
     ("按需读取 skill", check_skill),
